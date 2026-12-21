@@ -3,6 +3,10 @@
 // bodies are NEVER injected into the page.
 
 import { SEVERITY_ORDER } from './patterns.js';
+import { pivotLinks, cyberChefLink, shellCommands } from './pivots.js';
+
+const extLink = ([label, href]) =>
+  `<a class="pivot" href="${esc(href)}" target="_blank" rel="noopener noreferrer">${esc(label)}</a>`;
 
 export function esc(s) {
   return String(s == null ? '' : s)
@@ -30,112 +34,90 @@ function section(title, id, bodyHtml, count) {
 export function renderReport(a, opts = {}) {
   const redact = !!opts.redact;
   const r = (v) => (redact ? redactRecipient(v, opts.recipient) : v);
+  const bySeverity = (x, y) => SEVERITY_ORDER[y.severity] - SEVERITY_ORDER[x.severity];
+  const flagList = (flags) => flags.length
+    ? `<ul class="flag-list">${flags.map((f) => `
+        <li class="flag ${sevClass(f.severity)}">${sevBadge(f.severity)}<span class="flag-text">${esc(r(f.flag))}</span></li>`).join('')}</ul>`
+    : '';
+  const paras = (t) => `<p class="step-content">${esc(r(t)).replace(/\n\n/g, '</p><p class="step-content">').replace(/\n/g, '<br>')}</p>`;
+  const codeBlock = (c) => c ? `<div class="code-block"><div class="code-title">${esc(c.title)}</div><pre><code>${esc(r(c.code))}</code></pre></div>` : '';
 
-  const sortedFlags = [...a.redFlags].sort((x, y) => SEVERITY_ORDER[y.severity] - SEVERITY_ORDER[x.severity]);
-
+  // 1. Verdict — one line, with confidence.
   const verdict = `
     <div class="verdict ${sevClass(a.severity)}">
-      <div class="verdict-main">
-        <div class="verdict-sev">${sevBadge(a.severity)}<span class="verdict-cat">${esc(a.category)}</span></div>
-        <p class="verdict-tldr">${esc(a.tldr)}</p>
-      </div>
-      <div class="verdict-meta">
-        <div><span class="k">Verdict</span><span class="v">${esc(a.verdict)}</span></div>
-        <div><span class="k">Received</span><span class="v">${esc(a.date)}</span></div>
-        <div><span class="k">Indicators</span><span class="v">${a.redFlags.length}</span></div>
-      </div>
+      <div class="verdict-line">${sevBadge(a.severity)}<span class="verdict-cat">${esc(a.category)}</span>
+        <span class="verdict-sub">${esc(a.subtitle)}</span>
+        <span class="conf conf-${esc(a.confidence.toLowerCase())}">${esc(a.confidence)} confidence</span></div>
+      <p class="verdict-tldr">${esc(a.tldr)} <span class="verdict-why">${esc(a.confidenceReason)} · received ${esc(a.date)}</span></p>
     </div>`;
 
-  // Case summary.
-  const tags = a.tags.length ? `<div class="tags">${a.tags.map((t) => `<span class="tag">${esc(t)}</span>`).join('')}</div>` : '';
-  const summary = section('Case Summary', 'sec-summary', `
-    <h3 class="case-title">${esc(r(a.title))}</h3>
-    <p class="subtitle">${esc(a.subtitle)}</p>
-    ${tags}
-    <p class="summary-text">${esc(r(a.summary))}</p>
-  `);
-
-  // Red flags.
-  const flagsBody = sortedFlags.length
-    ? `<ul class="flag-list">${sortedFlags.map((f) => `
-        <li class="flag ${sevClass(f.severity)}">
-          ${sevBadge(f.severity)}<span class="flag-text">${esc(r(f.flag))}</span>
-        </li>`).join('')}</ul>`
-    : '<p class="empty">No red flags raised.</p>';
-  const flags = section('Red Flags (Attack Indicators)', 'sec-flags', flagsBody, sortedFlags.length);
-
-  // Techniques.
-  const techBody = a.techniques.length
-    ? `<div class="chips">${a.techniques.map((t) => `<span class="chip">${esc(t)}</span>`).join('')}</div>`
-    : '<p class="empty">No specific attack techniques identified.</p>';
-  const techniques = section('Attack Techniques', 'sec-tech', techBody, a.techniques.length);
-
-  // IOCs grouped by type.
-  const grouped = {};
-  for (const ioc of a.iocs) (grouped[ioc.type] = grouped[ioc.type] || []).push(ioc.value);
-  const iocBody = Object.keys(grouped).length
-    ? `<div class="ioc-grid">${Object.entries(grouped).map(([type, vals]) => `
-        <div class="ioc-group">
-          <div class="ioc-type">${esc(type)} <span class="count">${vals.length}</span></div>
-          <ul>${[...new Set(vals)].map((v) => `<li><code>${esc(r(v))}</code></li>`).join('')}</ul>
-        </div>`).join('')}</div>`
-    : '<p class="empty">No indicators of compromise extracted.</p>';
-  const iocs = section('Indicators of Compromise', 'sec-iocs', iocBody, a.iocs.length);
-
-  // Headers table.
+  // 2. Evidence — each analysis step shows the flags it raised (what) and its reasoning + raw data (why).
+  const steps = a.analysis.map((st) => {
+    const flags = a.redFlags.filter((f) => f.source === st.source).sort(bySeverity);
+    return `
+      <div class="step">
+        <h3 class="step-title">${esc(st.step)}${flags.length ? ` <span class="count">${flags.length}</span>` : ''}</h3>
+        ${flagList(flags)}
+        ${paras(st.content)}
+        ${codeBlock(st.codeBlock)}
+      </div>`;
+  }).join('');
   const flaggedCount = a.emailHeaders.filter((h) => h.flagged).length;
   const headerRows = a.emailHeaders.map((h) => `
     <tr class="${h.flagged ? 'flagged' : ''}">
       <td class="h-key">${h.flagged ? '<span class="flag-dot" title="' + esc(h.reason || 'Flagged') + '"></span>' : ''}${esc(h.key)}</td>
       <td class="h-val"><code>${esc(r(h.value))}</code>${h.flagged && h.reason ? `<span class="h-reason">${esc(h.reason)}</span>` : ''}</td>
     </tr>`).join('');
-  const headersBody = a.emailHeaders.length
-    ? `<div class="table-wrap"><table class="headers"><tbody>${headerRows}</tbody></table></div>
-       <p class="hint">${flaggedCount} of ${a.emailHeaders.length} headers flagged. Flagged rows are highlighted; hover the dot for the reason.</p>`
-    : '<p class="empty">No headers parsed.</p>';
-  const headers = section('Email Headers', 'sec-headers', headersBody, a.emailHeaders.length);
-
-  // Forensic analysis steps.
-  const stepsBody = a.analysis.map((s) => `
-    <div class="step">
-      <h3 class="step-title">${esc(s.step)}</h3>
-      <p class="step-content">${esc(r(s.content)).replace(/\n\n/g, '</p><p class="step-content">').replace(/\n/g, '<br>')}</p>
-      ${s.codeBlock ? `
-        <div class="code-block">
-          <div class="code-title">${esc(s.codeBlock.title)}</div>
-          <pre><code>${esc(r(s.codeBlock.code))}</code></pre>
-        </div>` : ''}
-    </div>`).join('');
-  const analysis = section('Forensic Analysis', 'sec-analysis', stepsBody);
-
-  // Recommendations.
-  const recsBody = a.recommendations.length
-    ? `<ol class="recs">${a.recommendations.map((x) => `<li>${esc(x)}</li>`).join('')}</ol>`
-    : '<p class="empty">No recommendations.</p>';
-  const recs = section('Recommendations', 'sec-recs', recsBody);
-
-  // Attachments.
-  let attach = '';
   const at = (a._meta && a._meta.attachments) || [];
-  if (at.length) {
-    attach = section('Attachments', 'sec-attach', `
-      <div class="table-wrap"><table class="headers"><thead><tr><th>Filename</th><th>Type</th><th>Encoding</th><th>~Size</th></tr></thead>
+  const evidence = section('Evidence', 'sec-evidence', `
+    <p class="summary-text">${esc(r(a.summary))}</p>
+    ${steps}
+    ${at.length ? `<h3 class="step-title">Attachments</h3>
+      <div class="table-wrap"><table class="headers"><thead><tr><th>Filename</th><th>Type</th><th>Encoding</th><th>Size</th></tr></thead>
       <tbody>${at.map((x) => `<tr><td>${esc(x.filename)}</td><td><code>${esc(x.contentType)}</code></td><td>${esc(x.encoding)}</td><td>${fmtBytes(x.size)}</td></tr>`).join('')}</tbody></table></div>
-      <p class="hint">Attachments are listed for evidence only — they are never opened, decoded to disk, or executed.</p>
-    `, at.length);
-  }
+      <p class="hint">Attachments are listed for evidence only. They are never opened, saved or run.</p>` : ''}
+    ${a.emailHeaders.length ? `<details class="all-headers"><summary>All headers (${a.emailHeaders.length}, ${flaggedCount} flagged)</summary>
+      <div class="table-wrap"><table class="headers"><tbody>${headerRows}</tbody></table></div></details>` : ''}
+  `, a.redFlags.length);
+
+  // 3. IOCs — value, why it is an indicator, and where to look it up.
+  const iocRows = a.iocs.map((i) => `
+    <tr><td class="ioc-t">${esc(i.type)}</td><td><code>${esc(r(i.value))}</code></td>
+      <td class="ioc-why">${esc(r(i.reason || ''))}</td><td class="ioc-links">${pivotLinks(i.type, r(i.value)).map(extLink).join('')}</td></tr>`).join('');
+  const raw = r((a._meta && a._meta.raw) || '');
+  const cmds = shellCommands(a.iocs.map((i) => ({ ...i, value: r(i.value) })), at);
+  const iocs = section('Indicators of Compromise', 'sec-iocs', `
+    ${a.iocs.length ? `<div class="table-wrap"><table class="headers ioc-table"><thead><tr><th>Type</th><th>Value</th><th>Why it matters</th><th>Look up</th></tr></thead><tbody>${iocRows}</tbody></table></div>`
+      : '<p class="empty">No indicators of compromise extracted.</p>'}
+    <p class="pivot-row">${extLink(['Open raw email in CyberChef', cyberChefLink(raw)])}${extLink(['Any.run sandbox', 'https://app.any.run/'])}</p>
+    ${codeBlock(cmds.length && { title: 'Terminal commands (run in an isolated analysis VM)', code: cmds.join('\n') })}
+    <p class="hint">Lookup links open third-party sites and send them that value, but only when you click. CyberChef keeps its input in the URL fragment and runs in your browser.</p>
+  `, a.iocs.length);
+
+  // 4. MITRE ATT&CK.
+  const attack = section('MITRE ATT&CK', 'sec-attack', a.attack.length ? `
+    <div class="table-wrap"><table class="headers attack-table"><thead><tr><th>Technique</th><th>Tactic</th><th>What it means</th><th>Seen here because</th></tr></thead><tbody>
+    ${a.attack.map((t) => `<tr><td>${extLink([t.id, t.url])}<div class="attack-name">${esc(t.name)}</div></td><td>${esc(t.tactic)}</td>
+      <td class="ioc-why">${esc(t.description)}</td><td class="ioc-why">${esc(r(t.why))}</td></tr>`).join('')}
+    </tbody></table></div>
+    <p class="hint">Mapped from the evidence above to MITRE ATT&amp;CK Enterprise. The mapping is heuristic; open a technique for detections and mitigations.</p>`
+    : '<p class="empty">No ATT&amp;CK technique could be mapped from the evidence.</p>', a.attack.length);
+
+  // 5. Actions.
+  const ol = (xs) => `<ol class="recs">${xs.map((x) => `<li>${esc(x)}</li>`).join('')}</ol>`;
+  const actions = section('Actions', 'sec-actions', `
+    <div class="actions-grid">
+      <div><h3 class="step-title">Individuals</h3>${ol(a.actions.individual)}</div>
+      <div><h3 class="step-title">Organizations / security team</h3>${ol(a.actions.organization)}</div>
+    </div>`);
 
   return `
     ${verdict}
     <div class="report-grid">
-      ${summary}
-      ${flags}
-      ${headers}
-      ${techniques}
+      ${evidence}
       ${iocs}
-      ${attach}
-      ${analysis}
-      ${recs}
+      ${attack}
+      ${actions}
     </div>`;
 }
 
@@ -147,12 +129,11 @@ function fmtBytes(n) {
 }
 
 export function redactRecipient(value, recipient) {
-  if (!value) return value;
-  let out = String(value);
-  if (recipient) {
-    out = out.split(recipient).join('[recipient]');
-    const user = recipient.split('@')[0];
-    if (user && user.length > 2) out = out.split(user).join('[recipient]');
-  }
+  if (!value || !recipient) return value;
+  const reEsc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const user = recipient.split('@')[0];
+  let out = String(value).replace(new RegExp(reEsc(recipient), 'gi'), '[recipient]');
+  // Whole word only, so "info@" does not eat "information".
+  if (user.length > 2) out = out.replace(new RegExp(`\\b${reEsc(user)}\\b`, 'gi'), '[recipient]');
   return out;
 }

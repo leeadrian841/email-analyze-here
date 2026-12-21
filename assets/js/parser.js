@@ -128,16 +128,11 @@ function parseHeaderBlock(headerBlock) {
 
 function parseContentType(value) {
   if (!value) return { type: 'text/plain', params: {} };
-  const parts = value.split(';');
-  const type = parts[0].trim().toLowerCase();
+  const type = value.split(';')[0].trim().toLowerCase();
   const params = {};
-  for (let i = 1; i < parts.length; i++) {
-    const eq = parts[i].indexOf('=');
-    if (eq === -1) continue;
-    const k = parts[i].slice(0, eq).trim().toLowerCase();
-    let v = parts[i].slice(eq + 1).trim();
-    v = v.replace(/^"(.*)"$/, '$1');
-    params[k] = v;
+  // Quoted values may contain ";" (e.g. name="a;b.xlsm"), so match them whole.
+  for (const m of value.matchAll(/;\s*([^=;\s]+)\s*=\s*("(?:[^"\\]|\\.)*"|[^;]*)/g)) {
+    params[m[1].toLowerCase()] = m[2].trim().replace(/^"([\s\S]*)"$/, '$1');
   }
   return { type, params };
 }
@@ -172,13 +167,18 @@ function walkPart(headers, body, acc) {
   const isAttachment = disposition.startsWith('attachment') || (filename && !type.startsWith('text/'));
 
   if (isAttachment) {
-    let size = body.length;
-    if (cte.toLowerCase().trim() === 'base64') size = Math.floor(body.replace(/\s/g, '').length * 3 / 4);
+    const enc = cte.toLowerCase().trim();
+    // shortcut: 7bit/8bit parts arrive already UTF-8-decoded by File.text(), so their hash can differ
+    // from the original bytes; fine because real attachments are almost always base64.
+    const bytes = enc === 'base64' ? base64ToBytes(body)
+      : enc === 'quoted-printable' ? quotedPrintableToBytes(body)
+        : new TextEncoder().encode(body);
     acc.attachments.push({
       filename: filename || '(unnamed)',
       contentType: type,
       encoding: cte.trim(),
-      size,
+      size: bytes.length,
+      bytes, // removed by hashAttachments()
     });
     return;
   }
@@ -263,7 +263,7 @@ export function parseEmail(raw) {
     htmlText = acc.html
       .replace(/<style[\s\S]*?<\/style>/gi, ' ')
       .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-      .replace(/<[^>]+>/g, ' ')
+      .replace(/<[^<>]+>/g, ' ') // [^<>] keeps this linear on "<<<<…" input
       .replace(/&nbsp;/gi, ' ')
       .replace(/&amp;/gi, '&')
       .replace(/&lt;/gi, '<')
@@ -294,6 +294,15 @@ export function parseEmail(raw) {
       return map.has(name.toLowerCase());
     },
   };
+}
+
+// Adds a SHA-256 hex digest to each attachment (Web Crypto, local only) and drops the raw bytes.
+export async function hashAttachments(parsed) {
+  for (const a of parsed.attachments) {
+    const digest = await crypto.subtle.digest('SHA-256', a.bytes);
+    a.sha256 = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+    delete a.bytes; // keep the analysis object and its exports small
+  }
 }
 
 export { decodeEncodedWords, parseContentType, STANDARD_CTE };

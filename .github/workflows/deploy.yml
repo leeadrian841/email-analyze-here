@@ -29,6 +29,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      - name: Test
+        run: node --test tests/analyzer.test.mjs
+
       - name: Configure Pages
         uses: actions/configure-pages@v6
 

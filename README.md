@@ -31,8 +31,15 @@ enrichment (those need a server or API keys).
   misdirection, self-addressed spoofing, real-person impersonation, and more.
 - **Campaign correlation** — flags overlap with known reference campaigns.
 - **Severity rubric** — Critical / High / Medium / Low, auto-computed, with elevation.
-- **Six-section report** — Case Summary, Email Headers (flagged rows highlighted),
-  Attack Techniques, IOCs, Forensic Analysis (with raw code blocks), Recommendations.
+- **Five-part report** — **Verdict** (one line with a High / Medium / Low confidence level),
+  **Evidence** (each red flag shown with the reasoning and raw data behind it, plus all headers),
+  **IOCs** (each with why it matters and lookup links), **MITRE ATT&CK** (technique, tactic,
+  meaning, and why it was mapped), and **Actions** (separate steps for affected individuals and
+  for organizations).
+- **Pivot & tooling** — one-click lookups per IOC on VirusTotal and urlscan.io, an Any.run
+  sandbox link, "open in CyberChef" for the raw email, attachment SHA-256 hashes (computed
+  locally), and copy-paste `whois` / `dig` / `sha256sum` / `olevba` commands with shell-safe
+  quoting. Nothing is sent until you click a link or run a command.
 - **Exports** — Markdown, JSON, and Print → PDF, all with optional recipient redaction.
 - **Hostile-input safe** — all email-derived content is HTML-escaped; raw HTML bodies
   are never injected into the page.
@@ -47,10 +54,14 @@ python -m http.server 8137
 # then open http://localhost:8137
 ```
 
+Tests (Node 20+, no install): `node --test tests/analyzer.test.mjs`. The deploy workflow runs them before publishing.
+
 ## Project structure
 
 ```
 index.html              # page shell
+package.json            # marks the JS as ES modules for the Node tests (no dependencies)
+tests/analyzer.test.mjs # verdict regression tests
 .nojekyll               # disable Jekyll on GitHub Pages
 .gitignore              # keeps local dev config out of the repo
 .github/
@@ -62,6 +73,8 @@ assets/
     parser.js           # RFC 822 / MIME parser
     patterns.js         # detection constants, lexicons, campaign fingerprints
     analyzer.js         # analysis engine → EmailAnalysis object
+    attack.js           # MITRE ATT&CK mapping + response actions
+    pivots.js           # VirusTotal / urlscan / Any.run / CyberChef links + shell commands
     render.js           # safe DOM rendering (escapes all email content)
     export.js           # Markdown / JSON / PDF export
     samples.js          # synthetic demo emails (safe, fictional)
@@ -72,8 +85,9 @@ assets/
 
 - Authentication results are **read from the email's own headers** and interpreted;
   the browser cannot perform live DKIM cryptographic verification or DNS/DMARC lookups.
-- No external reputation enrichment (VirusTotal / AbuseIPDB / URLScan) — those require
-  a server or API keys and are out of scope for a static site.
+- No *automatic* reputation enrichment (VirusTotal / AbuseIPDB / URLScan) — API calls need
+  a server or API keys, which a static site cannot hold. The Pivot & Tooling links open
+  those lookups manually instead.
 - Detection is heuristic and educational. It complements, not replaces, professional
   incident response.
 

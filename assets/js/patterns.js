@@ -56,7 +56,7 @@ export const KNOWN_IMPERSONATED = [
 
 // Sextortion lexicon.
 export const SEXTORTION_TERMS = [
-  'pegasus', 'rat installed', 'recorded you', 'webcam', 'webmail',
+  'pegasus', 'rat installed', 'recorded you', 'webcam',
   'spyware', 'malware on your', 'i have access to your', 'your password is',
   'compromised your device', 'filmed you', 'satisfying yourself',
   'adult', 'pornographic', 'embarrassing video', 'all your contacts',
@@ -66,15 +66,15 @@ export const SEXTORTION_TERMS = [
 export const ADVANCE_FEE_TERMS = [
   'non-recourse', 'no repayment necessary', 'sblc', 'standby letter of credit',
   'next of kin', 'next-of-kin', 'inheritance', 'beneficiary', 'unclaimed',
-  'compensation', 'atm card', 'fund release', 'transfer of', 'overdue',
+  'compensation', 'atm card', 'fund release',
   'consignment', 'diplomatic', 'deceased', 'late mr', 'late mrs',
-  'business proposal', 'mutual benefit', 'confidential', 'reconfirm your',
+  'business proposal', 'mutual benefit', 'reconfirm your',
   'guestbook', 'divert your fund', 'written agreement will protect',
 ];
 
 // BEC probe phrases (single-line, payload-free).
 export const BEC_PROBE_PHRASES = [
-  'are you there', 'are you available', 'is this', 'quick question',
+  'are you there', 'are you available', 'quick question',
   'need your help', 'do you have a minute', 'are you at your desk',
   'can you help me with something', 'are you busy',
 ];
@@ -137,7 +137,7 @@ export const RE = {
   phone: /(?:\+?1[-.\s]?)?\(?([2-9]\d{2})\)?[-.\s]?\d{3}[-.\s]?\d{4}\b/g,
   bayesianJunk: /\[\d+_\d+_[A-Za-z]+\]/g,
   // Invalid custom HTML tags (lowercase letters+digits, not a known tag) used for parser confusion.
-  customTag: /<([a-z]{4,}[0-9][a-z0-9]*)\b[^>]*>/gi,
+  customTag: /<([a-z]{4,}[0-9][a-z0-9]*)\b[^<>]*>/gi,
 };
 
 // A compact set of legitimate HTML tag names to exclude from "custom tag" hits.

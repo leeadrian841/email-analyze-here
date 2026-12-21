@@ -1,6 +1,6 @@
 // app.js — UI wiring. All work happens in-browser.
 
-import { parseEmail } from './parser.js';
+import { parseEmail, hashAttachments } from './parser.js';
 import { analyze, parseAddress } from './analyzer.js';
 import { renderReport } from './render.js';
 import { exportJson, exportMarkdown, exportPdf } from './export.js';
@@ -33,7 +33,7 @@ function showError(msg) {
   els.errorBox.hidden = !msg;
 }
 
-function runAnalysis(raw) {
+async function runAnalysis(raw) {
   showError('');
   if (!raw || !raw.trim()) { showError('Paste an email, upload an .eml file, or load a sample first.'); return; }
   try {
@@ -42,7 +42,10 @@ function runAnalysis(raw) {
       showError('Could not parse any headers or body from that input. Make sure you pasted the full email including headers.');
       return;
     }
-    recipient = parseAddress(parsed.get('to') || parsed.get('delivered-to') || '').email || '';
+    // Delivered-To first: To is often "undisclosed-recipients:;" in mass-BCC scams.
+    recipient = [parsed.get('delivered-to'), parsed.get('to')]
+      .map((v) => parseAddress(v || '').email).find((e) => e.includes('@')) || '';
+    await hashAttachments(parsed);
     current = analyze(parsed);
     render();
   } catch (e) {

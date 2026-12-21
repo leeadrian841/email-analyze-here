@@ -8,6 +8,7 @@ import {
   BEC_PROBE_PHRASES, PHISHING_TERMS, PII_SOLICITATION, CAMPAIGN_FINGERPRINTS,
   RE, KNOWN_HTML_TAGS,
 } from './patterns.js';
+import { mapAttack, buildActions } from './attack.js';
 
 const MULTI_SUFFIXES = new Set([
   'co.uk', 'org.uk', 'gov.uk', 'ac.uk', 'co.nz', 'com.au', 'net.au',
@@ -94,6 +95,13 @@ function analyzeAuth(p) {
     const d = sig.match(/[;\s]d=([^;\s]+)/i);
     if (a) result.dkimAlg = a[1].toLowerCase();
     if (d && !result.dkimDomain) result.dkimDomain = d[1].toLowerCase();
+  }
+
+  // No auth headers at all (e.g. headers-only paste) is unknown, not a failure.
+  if (!authResults && !recvSpf && !dkimSigs.length) {
+    result.scenario = 'unknown';
+    result.notes.push('No Authentication-Results, Received-SPF or DKIM-Signature header is present, so SPF/DKIM/DMARC cannot be judged. Paste the full original headers to evaluate authentication.');
+    return result;
   }
 
   const spfPass = result.spf === 'pass';
@@ -330,11 +338,11 @@ function analyzeContent(p, ctx) {
   const subject = p.get('subject') || '';
   const lc = (text + ' ' + subject).toLowerCase();
 
-  const addIoc = (type, value) => { if (value) iocs.push({ type, value }); };
+  const addIoc = (type, value, reason) => { if (value) iocs.push({ type, value, reason }); };
 
   // URLs.
   const urls = uniq((text.match(RE.url) || []).concat(html.match(RE.url) || []));
-  urls.forEach((u) => addIoc('URL', u.replace(/[).,]+$/, '')));
+  urls.forEach((u) => addIoc('URL', u.replace(/[).,]+$/, ''), 'Link in the message body: the possible landing page or payload. Block it and check who visited it.'));
 
   // GCS bucket abuse.
   let m;
@@ -344,7 +352,7 @@ function analyzeContent(p, ctx) {
   if (bucketNames.size) {
     techniques.push('Google Cloud Storage bucket abuse for payload hosting');
     flags.push({ flag: `Credential-harvest payload hosted on storage.googleapis.com (bucket: ${Array.from(bucketNames).join(', ')}) — abuses Google’s domain reputation`, severity: 'Critical' });
-    bucketNames.forEach((b) => addIoc('GCS Bucket', b));
+    bucketNames.forEach((b) => addIoc('GCS Bucket', b, 'Google Cloud Storage bucket hosting the phishing page; report it to Google for takedown.'));
   }
 
   // Tracking params.
@@ -353,7 +361,7 @@ function analyzeContent(p, ctx) {
     techniques.push('Per-victim URL tracking parameters');
     flags.push({ flag: `Victim-tracking URL parameters present (${foundParams.join(', ')})`, severity: 'Medium' });
     const cid = (html + text).match(/[?&#]cid=([A-Za-z0-9]+)/i);
-    if (cid) addIoc('Campaign ID', cid[1]);
+    if (cid) addIoc('Campaign ID', cid[1], 'Campaign identifier in the tracking URL; links this message to others from the same campaign.');
   }
 
   // Crypto wallets.
@@ -361,7 +369,7 @@ function analyzeContent(p, ctx) {
   for (const [type, re] of [['BTC', RE.btc], ['ETH', RE.eth], ['LTC', RE.ltc], ['XMR', RE.xmr]]) {
     const r = new RegExp(re.source, 'g');
     const found = uniq(text.match(r) || []);
-    found.forEach((w) => { wallets.push({ type, w }); addIoc('Crypto Wallet', `${type}: ${w}`); });
+    found.forEach((w) => { wallets.push({ type, w }); addIoc('Crypto Wallet', `${type}: ${w}`, 'Where the attacker wants payment sent; report it to exchanges and law enforcement.'); });
   }
   if (wallets.length) {
     techniques.push('Cryptocurrency extortion / payment demand');
@@ -370,13 +378,13 @@ function analyzeContent(p, ctx) {
 
   // Phone numbers.
   const phones = uniq((text.match(RE.phone) || []).map((x) => x.trim()));
-  phones.slice(0, 12).forEach((ph) => addIoc('Phone', ph));
+  phones.slice(0, 12).forEach((ph) => addIoc('Phone', ph, 'Callback number controlled by the sender, a voice-phishing or follow-up channel.'));
 
   // Body-embedded email reply channels.
   const fromAddr = parseAddress(p.get('from'));
   const bodyEmails = uniq((text.match(RE.email) || []).map((e) => e.toLowerCase()))
     .filter((e) => e !== fromAddr.email);
-  bodyEmails.slice(0, 15).forEach((e) => addIoc('Email', e));
+  bodyEmails.slice(0, 15).forEach((e) => addIoc('Email', e, 'Alternate contact address written in the body, likely where the attacker wants replies.'));
   const bodyFreemail = bodyEmails.filter((e) => FREEMAIL_DOMAINS.includes(e.split('@').pop()));
   if (bodyFreemail.length && (ctx.replyChannelMismatch || fromAddr.domain && !FREEMAIL_DOMAINS.includes(fromAddr.domain))) {
     flags.push({ flag: `Alternate contact channel buried in the body (${bodyFreemail.join(', ')}) — redirects the conversation off the original domain`, severity: 'High' });
@@ -431,7 +439,7 @@ function analyzeContent(p, ctx) {
 
   // Tracking infra in body too.
   for (const t of TRACKING_INFRA) {
-    if ((text + html).toLowerCase().includes(t.value)) addIoc('Domain', t.value);
+    if ((text + html).toLowerCase().includes(t.value)) addIoc('Domain', t.value, 'Known third-party tracking / routing infrastructure.');
   }
 
   return { flags, techniques: uniq(techniques), iocs, urls, wallets, phones };
@@ -450,16 +458,17 @@ function classify(p, auth, content, ctx) {
 
   const count = (terms) => terms.reduce((n, t) => n + (all.includes(t) ? 1 : 0), 0);
 
+  // One stray keyword is common in legitimate mail, so each lexicon needs 2+ hits.
   const sext = count(SEXTORTION_TERMS);
-  if (sext) { score.Sextortion += sext * 2; tags.push('sextortion'); }
+  if (sext >= 2) { score.Sextortion += sext * 2; tags.push('sextortion'); }
   if (content.wallets.length) score.Sextortion += 1;
   if (ctx.selfSpoof) score.Sextortion += 2;
 
   const adv = count(ADVANCE_FEE_TERMS);
-  if (adv) { score['Advance Fee Fraud'] += adv; tags.push('advance-fee'); }
+  if (adv >= 2) { score['Advance Fee Fraud'] += adv; tags.push('advance-fee'); }
 
   const ph = count(PHISHING_TERMS);
-  if (ph) { score.Phishing += ph; tags.push('phishing'); }
+  if (ph >= 2) { score.Phishing += ph; tags.push('phishing'); }
   if (content.techniques.some((t) => /Cloud Storage/.test(t))) score.Phishing += 3;
 
   const becHit = BEC_PROBE_PHRASES.some(( pp) => all.includes(pp));
@@ -471,11 +480,7 @@ function classify(p, auth, content, ctx) {
   let category = 'Suspicious Email';
   let best = 0;
   for (const [k, v] of Object.entries(score)) {
-    if (v > best) { best = v; category = k; }
-  }
-  if (best === 0) {
-    // No strong lexical hit — fall back on structural signals.
-    if (auth.scenario === 'all-fail') { category = 'Suspicious Email'; }
+    if (v >= 2 && v > best) { best = v; category = k; }
   }
 
   // Sub-labels.
@@ -495,7 +500,9 @@ function classify(p, auth, content, ctx) {
 
   // Impersonation detection.
   const fromDisplay = parseAddress(p.get('from')).display.toLowerCase();
-  const impersonated = KNOWN_IMPERSONATED.filter((n) => all.includes(n) || fromDisplay.includes(n));
+  // A body mention only counts when auth does not fully pass: a real bank's own mail names the bank.
+  const impersonated = KNOWN_IMPERSONATED.filter((n) => fromDisplay.includes(n) ||
+    (auth.scenario !== 'all-pass' && all.includes(n)));
 
   return { category, subtitle, tags: uniq(tags), score, impersonated, isProbe };
 }
@@ -520,41 +527,6 @@ function correlate(p) {
   return matches;
 }
 
-// ---- recommendations -----------------------------------------------------
-
-function buildRecommendations(category, auth, content, ctx, impersonated) {
-  const recs = [];
-  recs.push('Do not reply, click any link, open any attachment, or call any phone number contained in this email.');
-  if (category === 'Sextortion') {
-    recs.push('No actual compromise has occurred — this is a mass-distributed template scam. The "From: yourself" trick is header spoofing, not evidence your account was hacked.');
-    recs.push('Do not pay the cryptocurrency demand. Delete and report the message.');
-    recs.push('If a real password was quoted, change it everywhere it was reused and enable multi-factor authentication.');
-  }
-  if (category === 'BEC') {
-    recs.push('Treat as a BEC reconnaissance probe. Do not respond — a reply confirms a live, monitored inbox and invites a follow-up payment-redirect request.');
-    recs.push('Verify any payment or banking-change request through a separately-known phone number, never by replying to the email.');
-  }
-  if (category === 'Advance Fee Fraud') {
-    recs.push('There is no fund, inheritance, compensation, or facility. The upfront fee is the entire scam; no money will ever be released to you.');
-    recs.push('Do not send any personal information, identity documents, or payment.');
-  }
-  if (category === 'Phishing') {
-    recs.push('Do not enter credentials on any linked page. The high-reputation host (e.g. Google Cloud Storage) is abuse, not legitimacy.');
-    recs.push('If credentials were entered, change the affected password immediately and enable MFA.');
-  }
-  if (ctx.replyChannelMismatch) {
-    recs.push('Reply-To points to a different domain than the sender — any reply would go to the attacker, not the apparent sender.');
-  }
-  if (impersonated.length) {
-    recs.push(`This email impersonates a real person or institution (${impersonated.slice(0, 3).join(', ')}). Verify independently; the named party is not the actual sender.`);
-  }
-  if (auth.scenario === 'all-pass') {
-    recs.push('Authentication passing does NOT make this safe — the sender controls the signing domain, abuses a legitimate ESP, or is sending from a compromised account.');
-  }
-  recs.push('Report the message to your email provider / security team and then delete it. Preserve the original headers if a formal report is needed.');
-  return uniq(recs);
-}
-
 // ---- public: analyze -----------------------------------------------------
 
 export function analyze(p) {
@@ -566,12 +538,14 @@ export function analyze(p) {
   const campaigns = correlate(p);
 
   // Aggregate red flags.
-  let redFlags = [...auth.flags, ...headerRes.flags, ...content.flags];
+  // Each flag remembers where its evidence came from, so the report can show the "why" next to it.
+  const tag = (source) => (f) => ({ ...f, source });
+  let redFlags = [...auth.flags.map(tag('auth')), ...headerRes.flags.map(tag('headers')), ...content.flags.map(tag('content'))];
   if (cls.impersonated.length) {
-    redFlags.push({ flag: `Impersonation of a real person/institution: ${cls.impersonated.slice(0, 3).join(', ')}`, severity: 'Critical' });
+    redFlags.push({ flag: `Impersonation of a real person/institution: ${cls.impersonated.slice(0, 3).join(', ')}`, severity: 'Critical', source: 'identity' });
   }
   campaigns.forEach((c) => {
-    redFlags.push({ flag: `Campaign correlation: shares indicators with ${c.label} (${c.matched.join(', ')})`, severity: 'High' });
+    redFlags.push({ flag: `Campaign correlation: shares indicators with ${c.label} (${c.matched.join(', ')})`, severity: 'High', source: 'campaign' });
   });
   // Dedup red flags by text.
   const seen = new Set();
@@ -581,7 +555,8 @@ export function analyze(p) {
   let severity = redFlags.length ? maxSeverity(redFlags.map((f) => f.severity)) : 'Low';
   let elevationNote = '';
   const fraudCategory = ['Advance Fee Fraud', 'BEC', 'Phishing', 'Sextortion'].includes(cls.category);
-  if (fraudCategory && SEVERITY_ORDER[severity] < SEVERITY_ORDER.High) {
+  // Elevate only when at least one concrete indicator backs the keyword-based category.
+  if (fraudCategory && redFlags.length && SEVERITY_ORDER[severity] < SEVERITY_ORDER.High) {
     elevationNote = ` Although individual flags are only ${severity.toLowerCase()}-level, the combined pattern clearly indicates ${cls.category.toLowerCase()}, so overall severity is elevated to High.`;
     severity = 'High';
   }
@@ -599,14 +574,15 @@ export function analyze(p) {
   // IOCs — add structural ones.
   const iocs = [...content.iocs];
   const from = headerRes.from;
-  if (from.email) iocs.push({ type: 'Email', value: from.email });
-  if (from.domain) iocs.push({ type: 'Domain', value: from.domain });
-  if (headerRes.replyTo.email) iocs.push({ type: 'Email', value: headerRes.replyTo.email });
+  if (from.email) iocs.push({ type: 'Email', value: from.email, reason: 'Sender address in the From header (may be spoofed).' });
+  if (from.domain) iocs.push({ type: 'Domain', value: from.domain, reason: 'Sender domain from the From header.' });
+  if (headerRes.replyTo.email) iocs.push({ type: 'Email', value: headerRes.replyTo.email, reason: 'Reply-To address: where replies would actually go.' });
   const recvIps = uniq(p.getAll('received').join(' ').match(RE.ipv4) || []);
-  recvIps.slice(0, 10).forEach((ip) => iocs.push({ type: 'IP', value: ip }));
+  recvIps.slice(0, 10).forEach((ip) => iocs.push({ type: 'IP', value: ip, reason: 'Server IP from the Received chain (mail relay path).' }));
   const xoip = (p.get('x-originating-ip') || '').replace(/[\[\]]/g, '').trim();
-  if (xoip) iocs.push({ type: 'IP', value: xoip });
-  cls.impersonated.forEach((n) => iocs.push({ type: 'Person', value: n }));
+  if (xoip) iocs.push({ type: 'IP', value: xoip, reason: 'X-Originating-IP: the client that composed the message.' });
+  cls.impersonated.forEach((n) => iocs.push({ type: 'Person', value: n, reason: 'Real person or institution being impersonated.' }));
+  p.attachments.forEach((at) => at.sha256 && iocs.push({ type: 'SHA256', value: at.sha256, reason: `SHA-256 of attachment "${at.filename}"; hunt for it in EDR / antivirus.` }));
   // Dedup IOCs.
   const iocSeen = new Set();
   const iocsFinal = iocs.filter((x) => {
@@ -628,12 +604,22 @@ export function analyze(p) {
   // Narrative summary.
   const subject = p.get('subject') || '(no subject)';
   const dateRaw = p.get('date');
-  let dateIso = new Date().toISOString().slice(0, 10);
-  if (dateRaw) { const d = new Date(dateRaw); if (!isNaN(d)) dateIso = d.toISOString().slice(0, 10); }
+  // Read the calendar date as the sender wrote it; converting to UTC shifts it a day for +/- offsets.
+  let dateIso = 'unknown';
+  const dm = (dateRaw || '').match(/\b(\d{1,2})\s+([A-Za-z]{3})[A-Za-z]*\s+(\d{4})\b/);
+  const mi = dm ? 'janfebmaraprmayjunjulaugsepoctnovdec'.indexOf(dm[2].toLowerCase()) : -1;
+  if (mi >= 0 && mi % 3 === 0) dateIso = `${dm[3]}-${String(mi / 3 + 1).padStart(2, '0')}-${dm[1].padStart(2, '0')}`;
+  else if (dateRaw && !isNaN(new Date(dateRaw))) dateIso = new Date(dateRaw).toISOString().slice(0, 10);
 
   const critCount = redFlags.filter((f) => f.severity === 'Critical').length;
   const highCount = redFlags.filter((f) => f.severity === 'High').length;
   const verdict = `${severity} — ${cls.category}`;
+  // Confidence = how much independent evidence backs the verdict (Critical 3, High 2, Medium 1 point).
+  const points = redFlags.reduce((n, x) => n + ({ Critical: 3, High: 2, Medium: 1 }[x.severity] || 0), 0);
+  const confidence = points >= 6 ? 'High' : points >= 3 ? 'Medium' : 'Low';
+  const confidenceReason = `${redFlags.length} indicator${redFlags.length === 1 ? '' : 's'}: ${critCount} critical, ${highCount} high` +
+    (auth.scenario === 'unknown' ? '; no authentication headers supplied' : '');
+  const facts = { category: cls.category, auth, content, ctx, impersonated: cls.impersonated, attachments: p.attachments, redFlags, campaigns };
   const tldr = buildTldr(cls, severity, content, ctx);
   const summary =
     `This message ("${subject}") is assessed as ${severity.toLowerCase()}-severity ${cls.category} (${cls.subtitle}). ` +
@@ -655,14 +641,17 @@ export function analyze(p) {
     tags: cls.tags,
     summary,
     verdict,
+    confidence,
+    confidenceReason,
     tldr,
     emailHeaders,
     redFlags,
     analysis: analysisSteps,
-    recommendations: buildRecommendations(cls.category, auth, content, ctx, cls.impersonated),
+    attack: mapAttack(facts),
+    actions: buildActions(facts),
     techniques,
     iocs: iocsFinal,
-    _meta: { auth, campaigns, attachments: p.attachments, scenario: auth.scenario },
+    _meta: { auth, campaigns, attachments: p.attachments, scenario: auth.scenario, raw: p.raw },
   };
 }
 
@@ -672,6 +661,7 @@ function describeScenario(s) {
     'spf-only': 'SPF pass only — a misleading pass on an attacker-controlled domain',
     'all-pass': 'all authentication passing — provides zero legitimacy signal here',
     'mixed': 'mixed results',
+    'unknown': 'unknown — no authentication headers supplied',
   }[s] || s;
 }
 
@@ -689,7 +679,7 @@ function buildAnalysisSteps(p, auth, headerRes, content, cls, campaigns) {
   // 1. Header inspection.
   const flagged = p.headers.filter((h, i) => headerRes.flaggedKeys.has(i));
   steps.push({
-    step: '1. Email Header Inspection',
+    step: '1. Email Header Inspection', source: 'headers',
     content: flagged.length
       ? `${flagged.length} header${flagged.length === 1 ? '' : 's'} contribute to the threat assessment. Key fields: From "${headerRes.from.display || headerRes.from.email}" <${headerRes.from.email}>${headerRes.replyTo.email ? `, Reply-To <${headerRes.replyTo.email}>` : ''}.`
       : 'No individual header was independently flagged, but absence of negative header signals is not by itself a clean bill of health.',
@@ -701,7 +691,7 @@ function buildAnalysisSteps(p, auth, headerRes, content, cls, campaigns) {
 
   // 2. Authentication.
   steps.push({
-    step: '2. Authentication Evaluation (SPF / DKIM / DMARC)',
+    step: '2. Authentication Evaluation (SPF / DKIM / DMARC)', source: 'auth',
     content: auth.notes.join('\n\n'),
     codeBlock: {
       language: 'text', title: 'Authentication results',
@@ -717,7 +707,7 @@ function buildAnalysisSteps(p, auth, headerRes, content, cls, campaigns) {
   // 3. Routing.
   const recv = p.getAll('received');
   steps.push({
-    step: '3. Routing & Infrastructure Analysis',
+    step: '3. Routing & Infrastructure Analysis', source: 'routing',
     content: recv.length
       ? `The message traversed ${recv.length} Received hop${recv.length === 1 ? '' : 's'}. Review them for falsified hostnames, third-party tracking infrastructure, and bulk-ESP relays that should not appear for a claimed personal/corporate sender.`
       : 'No Received headers were present (common when only the visible headers were pasted).',
@@ -733,7 +723,7 @@ function buildAnalysisSteps(p, auth, headerRes, content, cls, campaigns) {
   if (content.wallets.length) cbits.push(`${content.wallets.length} crypto wallet(s)`);
   if (content.phones.length) cbits.push(`${content.phones.length} phone number(s)`);
   steps.push({
-    step: '4. Content & Evasion Analysis',
+    step: '4. Content & Evasion Analysis', source: 'content',
     content: (content.techniques.length
       ? `Detected techniques: ${content.techniques.join('; ')}.`
       : 'No specific evasion techniques were detected in the body.') +
@@ -745,7 +735,7 @@ function buildAnalysisSteps(p, auth, headerRes, content, cls, campaigns) {
 
   // 5. Identity & reply-channel.
   steps.push({
-    step: '5. Identity & Reply-Channel Analysis',
+    step: '5. Identity & Reply-Channel Analysis', source: 'identity',
     content:
       `Display name: "${headerRes.from.display || '(none)'}" on domain ${headerRes.from.domain || '(unknown)'}. ` +
       (headerRes.replyTo.email
@@ -756,7 +746,7 @@ function buildAnalysisSteps(p, auth, headerRes, content, cls, campaigns) {
 
   // 6. Campaign correlation.
   steps.push({
-    step: '6. Cross-Case Campaign Correlation',
+    step: '6. Cross-Case Campaign Correlation', source: 'campaign',
     content: campaigns.length
       ? campaigns.map((c) => `Shares indicators with ${c.label}: matched ${c.matched.join(', ')}. ${c.description}`).join('\n\n')
       : 'No correlation with the known reference campaigns was found.',
