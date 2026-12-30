@@ -55,7 +55,7 @@ code, pre { font-family: var(--mono); }
   backdrop-filter: blur(6px);
   position: sticky; top: 0; z-index: 20;
 }
-.header-inner { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 16px 22px; }
+.header-inner { flex-wrap: wrap; display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 16px 22px; }
 .brand { display: flex; align-items: center; gap: 14px; }
 .brand-mark {
   font-size: 30px; line-height: 1;
@@ -166,6 +166,21 @@ code, pre { font-family: var(--mono); }
 .toolbar-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .redact-toggle { font-size: 12.5px; color: var(--text-dim); display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
 
+/* ---- plain-language result ---- */
+.result { --st: var(--med); border-top: 5px solid var(--st); margin-bottom: 18px; }
+.result.st-legit { --st: #4ade80; }
+.result.st-scam { --st: var(--crit); }
+.result-head { display: flex; align-items: center; gap: 16px; }
+.result-icon { flex: none; width: 54px; height: 54px; border-radius: 50%; display: grid; place-items: center; font-size: 28px; font-weight: 800; color: var(--bg); background: var(--st); }
+.result h2 { margin: 0; font-size: 26px; color: var(--st); }
+.result-pct { margin: 2px 0 0; font-size: 18px; font-weight: 600; }
+.meter { position: relative; height: 12px; border-radius: 999px; margin: 20px 0 6px; background: linear-gradient(90deg, #4ade80, var(--med) 50%, var(--crit)); }
+.meter-mark { position: absolute; top: -5px; width: 6px; height: 22px; margin-left: -3px; border-radius: 3px; background: var(--text); box-shadow: 0 0 0 2px var(--bg); }
+.meter-ends { display: flex; justify-content: space-between; font-size: 12.5px; color: var(--text-dim); margin-bottom: 18px; }
+.result .recs li { font-size: 15px; color: var(--text); }
+.tech > summary { cursor: pointer; padding: 14px 18px; margin-bottom: 18px; font-weight: 600; background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); }
+.tech > summary span { font-weight: 400; font-size: 13px; color: var(--text-dim); margin-left: 6px; }
+
 /* ---- verdict banner ---- */
 .verdict {
   border-radius: var(--radius); padding: 20px 22px; margin-bottom: 18px;
@@ -269,12 +284,18 @@ tr.flagged .h-key { color: var(--high); }
 @media print {
   body { background: #fff; color: #111; }
   .site-header, .input-panel, .intro, .empty-state, .results-toolbar, .site-footer, .privacy-pill { display: none !important; }
-  .card, .verdict { box-shadow: none; border: 1px solid #ccc; background: #fff !important; break-inside: avoid; }
+  .card, .verdict { box-shadow: none; border: 1px solid #ccc; background: #fff !important; }
+  .result, .verdict, .flag, .code-block, .recs li, table.headers tr { break-inside: avoid; }
+  .card-title, .step-title { break-after: avoid; }
+  .ioc-why { overflow-wrap: anywhere; }
+  .code-block pre, .code-block code { white-space: pre-wrap; overflow-wrap: anywhere; overflow: visible; }
   .report-grid { display: block; }
   .card { margin-bottom: 14px; }
   .verdict-tldr, .summary-text, .step-content, .flag-text, .recs li, .ioc-why, .h-val code { color: #111 !important; }
   .card-title, .step-title, .ioc-t { color: #333 !important; }
-  .all-headers { display: none; }
+  .all-headers, .tech > summary { display: none; }
+  .result h2, .result .recs li { color: #111; }
+  .meter, .meter-mark, .result-icon { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
   .code-block { background: #f6f8fa; }
   .code-block code { color: #111; }
   #results { display: block !important; }

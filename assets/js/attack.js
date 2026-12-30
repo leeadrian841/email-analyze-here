@@ -22,6 +22,7 @@ const FRAUD = ['Phishing', 'BEC', 'Sextortion', 'Advance Fee Fraud'];
 
 // f = { category, auth, content, ctx, impersonated, attachments, redFlags, campaigns }
 export function mapAttack(f) {
+  if (f.status === 'legit') return []; // an ordinary link or attachment is not an attack
   const hits = [];
   const add = (id, why) => {
     const [name, tactic, description] = TECHNIQUES[id];
@@ -69,9 +70,21 @@ export function mapAttack(f) {
 
 // Response steps for someone who received, or acted on, this email. Returns { individual, organization }.
 export function buildActions(f) {
+  if (f.status === 'legit') {
+    return {
+      individual: [
+        'You can treat this as a normal email if you know the sender and expected it.',
+        'If it asks for money, a password or a code, check first: call the sender on a number you already have, or type the website address yourself.',
+        'If something still feels wrong, do not click anything and ask someone you trust or your IT team.',
+      ],
+      organization: ['No blocking or clean-up is suggested by this analysis. If a user reported it, confirm the sender with them before closing the report.'],
+    };
+  }
   const { category, content, ctx, impersonated, attachments, auth } = f;
-  const I = ['If you only received it: do not reply, click links, open attachments or call numbers in it. Report it (use your mail app\'s "Report phishing" button) and delete it.'];
-  const O = [];
+  const unsure = f.status === 'unsure';
+  const I = [unsure ? 'Do not click, open or reply to anything yet. Contact the sender another way, such as a phone number you already have, and ask if they sent it.'
+    : 'If you only received it: do not reply, click links, open attachments or call numbers in it. Report it (use your mail app\'s "Report phishing" button) and delete it.'];
+  const O = unsure ? ['Confirm with the sender or recipient first. Take the steps below only if it turns out to be malicious.'] : [];
 
   if (content.urls.length) {
     I.push('If you clicked a link: close the page without typing anything and run a full antivirus scan.');

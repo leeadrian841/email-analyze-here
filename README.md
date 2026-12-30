@@ -31,6 +31,10 @@ enrichment (those need a server or API keys).
   misdirection, self-addressed spoofing, real-person impersonation, and more.
 - **Campaign correlation** — flags overlap with known reference campaigns.
 - **Severity rubric** — Critical / High / Medium / Low, auto-computed, with elevation.
+- **Plain answer first** — "Likely legit", "Not sure" or "Likely a scam" with a percentage, short
+  reasons and what to do, in everyday language. The technical report is one click below. The
+  percentage is a rule-based estimate, not a measured probability. An email is only called legit
+  when the receiving server verified the sender's domain, and never for free accounts such as Gmail.
 - **Five-part report** — **Verdict** (one line with a High / Medium / Low confidence level),
   **Evidence** (each red flag shown with the reasoning and raw data behind it, plus all headers),
   **IOCs** (each with why it matters and lookup links), **MITRE ATT&CK** (technique, tactic,
@@ -73,6 +77,7 @@ assets/
     parser.js           # RFC 822 / MIME parser
     patterns.js         # detection constants, lexicons, campaign fingerprints
     analyzer.js         # analysis engine → EmailAnalysis object
+    assess.js           # legit / not sure / scam status and percentage
     attack.js           # MITRE ATT&CK mapping + response actions
     pivots.js           # VirusTotal / urlscan / Any.run / CyberChef links + shell commands
     render.js           # safe DOM rendering (escapes all email content)

@@ -5,10 +5,12 @@ import {
   SEVERITY_ORDER, SUSPICIOUS_TLDS, SUSPICIOUS_DOMAIN_SUFFIXES, TRACKING_INFRA,
   TRACKING_PARAMS, PERSONAL_ISP_DOMAINS, FREEMAIL_DOMAINS, BULK_ESPS, VALID_CTE,
   REGISTERED_AGENT_HINTS, KNOWN_IMPERSONATED, SEXTORTION_TERMS, ADVANCE_FEE_TERMS,
+  ADVANCE_FEE_STRONG, JOB_TERMS,
   BEC_PROBE_PHRASES, PHISHING_TERMS, PII_SOLICITATION, CAMPAIGN_FINGERPRINTS,
   RE, KNOWN_HTML_TAGS,
 } from './patterns.js';
 import { mapAttack, buildActions } from './attack.js';
+import { assess, relaxRoutine, senderVerified } from './assess.js';
 
 const MULTI_SUFFIXES = new Set([
   'co.uk', 'org.uk', 'gov.uk', 'ac.uk', 'co.nz', 'com.au', 'net.au',
@@ -342,7 +344,7 @@ function analyzeContent(p, ctx) {
 
   // URLs.
   const urls = uniq((text.match(RE.url) || []).concat(html.match(RE.url) || []));
-  urls.forEach((u) => addIoc('URL', u.replace(/[).,]+$/, ''), 'Link in the message body: the possible landing page or payload. Block it and check who visited it.'));
+  urls.forEach((u) => addIoc('URL', u.replace(/[).,]+$/, ''), 'Link in the message body: check where it leads before anyone opens it.'));
 
   // GCS bucket abuse.
   let m;
@@ -504,7 +506,8 @@ function classify(p, auth, content, ctx) {
   const impersonated = KNOWN_IMPERSONATED.filter((n) => fromDisplay.includes(n) ||
     (auth.scenario !== 'all-pass' && all.includes(n)));
 
-  return { category, subtitle, tags: uniq(tags), score, impersonated, isProbe };
+  const strong = category === 'Advance Fee Fraud' && count(ADVANCE_FEE_STRONG) >= 2;
+  return { category, subtitle, tags: uniq(tags), score, impersonated, isProbe, strong };
 }
 
 // ---- campaign correlation ------------------------------------------------
@@ -550,15 +553,36 @@ export function analyze(p) {
   // Dedup red flags by text.
   const seen = new Set();
   redFlags = redFlags.filter((f) => (seen.has(f.flag) ? false : seen.add(f.flag)));
+  const verified = senderVerified(p, headerRes.from.domain);
+  if (verified) redFlags = relaxRoutine(redFlags);
+  const jobWords = uniq((`${p.get('subject') || ''} ${p.combinedText}`.match(JOB_TERMS) || []).map((w) => w.toLowerCase()));
+  if (jobWords.length >= 2 && (!verified || FREEMAIL_DOMAINS.includes(headerRes.from.domain))) {
+    redFlags.push({ flag: `Job offer from a free or unverified account (${jobWords.slice(0, 4).join(', ')})`, severity: 'High', source: 'content' });
+  }
 
   // Severity.
   let severity = redFlags.length ? maxSeverity(redFlags.map((f) => f.severity)) : 'Low';
   let elevationNote = '';
   const fraudCategory = ['Advance Fee Fraud', 'BEC', 'Phishing', 'Sextortion'].includes(cls.category);
   // Elevate only when at least one concrete indicator backs the keyword-based category.
-  if (fraudCategory && redFlags.length && SEVERITY_ORDER[severity] < SEVERITY_ORDER.High) {
+  if (fraudCategory && redFlags.some((x) => x.severity !== 'Low') && SEVERITY_ORDER[severity] < SEVERITY_ORDER.High) {
     elevationNote = ` Although individual flags are only ${severity.toLowerCase()}-level, the combined pattern clearly indicates ${cls.category.toLowerCase()}, so overall severity is elevated to High.`;
     severity = 'High';
+  }
+
+  // Plain answer for non-technical readers; the technical labels below must agree with it.
+  const assessment = assess({
+    category: cls.category, fraud: fraudCategory, strong: cls.strong, verified, fromDomain: headerRes.from.domain,
+    authUnknown: auth.scenario === 'unknown', redFlags, attachments: p.attachments,
+  });
+  if (assessment.status === 'scam' && SEVERITY_ORDER[severity] < SEVERITY_ORDER.High) {
+    elevationNote = ' The wording alone strongly matches a known scam type, so overall severity is raised to High.';
+    severity = 'High';
+  }
+  if (assessment.status === 'legit') {
+    severity = 'Low';
+    cls.category = 'No Threat Found';
+    cls.subtitle = 'No strong scam indicators';
   }
 
   // Techniques.
@@ -614,13 +638,10 @@ export function analyze(p) {
   const critCount = redFlags.filter((f) => f.severity === 'Critical').length;
   const highCount = redFlags.filter((f) => f.severity === 'High').length;
   const verdict = `${severity} — ${cls.category}`;
-  // Confidence = how much independent evidence backs the verdict (Critical 3, High 2, Medium 1 point).
-  const points = redFlags.reduce((n, x) => n + ({ Critical: 3, High: 2, Medium: 1 }[x.severity] || 0), 0);
-  const confidence = points >= 6 ? 'High' : points >= 3 ? 'Medium' : 'Low';
   const confidenceReason = `${redFlags.length} indicator${redFlags.length === 1 ? '' : 's'}: ${critCount} critical, ${highCount} high` +
     (auth.scenario === 'unknown' ? '; no authentication headers supplied' : '');
-  const facts = { category: cls.category, auth, content, ctx, impersonated: cls.impersonated, attachments: p.attachments, redFlags, campaigns };
-  const tldr = buildTldr(cls, severity, content, ctx);
+  const facts = { status: assessment.status, category: cls.category, auth, content, ctx, impersonated: cls.impersonated, attachments: p.attachments, redFlags, campaigns };
+  const tldr = buildTldr(cls, severity, assessment.status);
   const summary =
     `This message ("${subject}") is assessed as ${severity.toLowerCase()}-severity ${cls.category} (${cls.subtitle}). ` +
     `Authentication scenario: ${describeScenario(auth.scenario)}. ` +
@@ -641,7 +662,8 @@ export function analyze(p) {
     tags: cls.tags,
     summary,
     verdict,
-    confidence,
+    assessment,
+    confidence: assessment.confidence,
     confidenceReason,
     tldr,
     emailHeaders,
@@ -659,17 +681,19 @@ function describeScenario(s) {
   return {
     'all-fail': 'all authentication failing/absent (easy to flag)',
     'spf-only': 'SPF pass only — a misleading pass on an attacker-controlled domain',
-    'all-pass': 'all authentication passing — provides zero legitimacy signal here',
+    'all-pass': 'all authentication passing — proves the sending domain, not good intent',
     'mixed': 'mixed results',
     'unknown': 'unknown — no authentication headers supplied',
   }[s] || s;
 }
 
-function buildTldr(cls, severity, content, ctx) {
+function buildTldr(cls, severity, status) {
+  if (status === 'legit') return 'No strong scam signs — still confirm any request for money or passwords another way.';
   if (cls.category === 'Sextortion') return 'Mass-template extortion scam — no real compromise; do not pay.';
   if (cls.category === 'BEC') return 'Likely BEC probe testing a live inbox — do not reply.';
   if (cls.category === 'Advance Fee Fraud') return 'Advance-fee fraud — the "fund" does not exist; the upfront fee is the scam.';
   if (cls.category === 'Phishing') return 'Credential/payment phishing — do not click or enter any login details.';
+  if (status === 'unsure') return 'Not enough evidence either way — verify with the sender before acting on it.';
   return `${severity}-severity suspicious email — treat as hostile.`;
 }
 

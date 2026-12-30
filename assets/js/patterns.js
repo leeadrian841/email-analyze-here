@@ -70,7 +70,18 @@ export const ADVANCE_FEE_TERMS = [
   'consignment', 'diplomatic', 'deceased', 'late mr', 'late mrs',
   'business proposal', 'mutual benefit', 'reconfirm your',
   'guestbook', 'divert your fund', 'written agreement will protect',
+  'atm visa card', 'atm master card', 'courier charge', 'victim of scam', 'in your favor',
 ];
+
+// Advance-fee wording that ordinary mail practically never combines; two hits are strong evidence.
+export const ADVANCE_FEE_STRONG = [
+  'non-recourse', 'no repayment necessary', 'sblc', 'standby letter of credit', 'atm card',
+  'atm visa card', 'atm master card', 'fund release', 'guestbook', 'divert your fund',
+  'written agreement will protect', 'courier charge', 'victim of scam', 'in your favor',
+];
+
+// Job-offer wording, only suspicious from a free or unverified sender.
+export const JOB_TERMS = /\b(cv|r[eé]sum[eé]|recruit(?:er|ment|ing)|vacancy|salary|per month|target roles|job offer|opportunit(?:y|ies))(?![\wé])/gi;
 
 // BEC probe phrases (single-line, payload-free).
 export const BEC_PROBE_PHRASES = [

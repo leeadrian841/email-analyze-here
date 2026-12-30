@@ -42,6 +42,25 @@ export function renderReport(a, opts = {}) {
   const paras = (t) => `<p class="step-content">${esc(r(t)).replace(/\n\n/g, '</p><p class="step-content">').replace(/\n/g, '<br>')}</p>`;
   const codeBlock = (c) => c ? `<div class="code-block"><div class="code-title">${esc(c.title)}</div><pre><code>${esc(r(c.code))}</code></pre></div>` : '';
 
+  const ol = (xs) => `<ol class="recs">${xs.map((x) => `<li>${esc(x)}</li>`).join('')}</ol>`;
+
+  // Plain-language answer first; everything technical sits in the expandable part below it.
+  const s = a.assessment;
+  const result = `
+    <section class="card result st-${s.status}" aria-labelledby="result-label">
+      <div class="result-head">
+        <span class="result-icon" aria-hidden="true">${{ legit: '✓', unsure: '?', scam: '✕' }[s.status]}</span>
+        <div><h2 id="result-label">${esc(s.label)}</h2><p class="result-pct">${esc(s.percentText)}</p></div>
+      </div>
+      <div class="meter" aria-hidden="true"><span class="meter-mark" style="left:${s.scamPercent}%"></span></div>
+      <div class="meter-ends" aria-hidden="true"><span>Legit</span><span>Not sure</span><span>Scam</span></div>
+      <div class="actions-grid">
+        <div><h3 class="step-title">Why</h3><ul class="recs">${s.reasons.map((x) => `<li>${esc(r(x))}</li>`).join('')}</ul></div>
+        <div><h3 class="step-title">What to do</h3>${ol(a.actions.individual)}</div>
+      </div>
+      <p class="hint">The percentage is an estimate from the warning signs found, not a guarantee.</p>
+    </section>`;
+
   // 1. Verdict — one line, with confidence.
   const verdict = `
     <div class="verdict ${sevClass(a.severity)}">
@@ -104,21 +123,19 @@ export function renderReport(a, opts = {}) {
     : '<p class="empty">No ATT&amp;CK technique could be mapped from the evidence.</p>', a.attack.length);
 
   // 5. Actions.
-  const ol = (xs) => `<ol class="recs">${xs.map((x) => `<li>${esc(x)}</li>`).join('')}</ol>`;
-  const actions = section('Actions', 'sec-actions', `
-    <div class="actions-grid">
-      <div><h3 class="step-title">Individuals</h3>${ol(a.actions.individual)}</div>
-      <div><h3 class="step-title">Organizations / security team</h3>${ol(a.actions.organization)}</div>
-    </div>`);
+  const actions = section('Actions for organizations', 'sec-actions', `${ol(a.actions.organization)}
+    <p class="hint">Steps for individuals are under "What to do" at the top.</p>`);
 
   return `
+    ${result}
+    <details class="tech"${opts.techOpen ? ' open' : ''}><summary>Technical details <span>evidence, IOCs, MITRE ATT&amp;CK and steps for security teams</span></summary>
     ${verdict}
     <div class="report-grid">
       ${evidence}
       ${iocs}
       ${attack}
       ${actions}
-    </div>`;
+    </div></details>`;
 }
 
 function fmtBytes(n) {

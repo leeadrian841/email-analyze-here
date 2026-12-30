@@ -42,6 +42,10 @@ export function exportMarkdown(analysis, opts = {}) {
   const L = [];
   L.push(`# ${a.title}`, '');
 
+  L.push('## Result', '', `**${a.assessment.label}** (${a.assessment.percentText})`, '');
+  a.assessment.reasons.forEach((x) => L.push(`- ${x}`));
+  L.push('', '_The percentage is an estimate from the warning signs found, not a guarantee._', '');
+
   L.push('## Verdict', '');
   L.push(`**${a.verdict}** (${a.subtitle}) · **${a.confidence} confidence** (${a.confidenceReason}) · received ${a.date}`, '');
   L.push(`> ${a.tldr}`, '');

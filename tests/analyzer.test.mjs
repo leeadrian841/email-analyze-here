@@ -26,7 +26,8 @@ test('harmless authenticated mail is Low, dated as written', () => {
     'Authentication-Results: mx; spf=pass smtp.mailfrom=shop.example; dkim=pass header.d=shop.example; dmarc=pass',
     '', 'Your order has shipped. This message is confidential.',
   ].join('\n'));
-  assert.equal(a.verdict, 'Low — Suspicious Email');
+  assert.equal(a.verdict, 'Low — No Threat Found');
+  assert.equal(a.assessment.status, 'legit');
   assert.equal(a.date, '2026-12-21');
 });
 
@@ -83,8 +84,8 @@ test('report sections: confidence, IOC reasons, ATT&CK, actions', () => {
   assert.deepEqual(got, {
     'Sextortion (all auth fail)': 'High | T1684.002,T1657,T1027',
     'Cloud-storage phishing (SPF-only)': 'High | T1566.002,T1204.001,T1583.006,T1027',
-    'BEC probe (all auth pass)': 'Medium | T1598,T1684.001,T1657,T1586.002',
-    '419 inheritance fraud': 'Medium | T1566.004,T1598,T1657',
+    'BEC probe (all auth pass)': 'High | T1598,T1684.001,T1657,T1586.002',
+    '419 inheritance fraud': 'High | T1566.004,T1598,T1657',
   });
   // Every flag must land in an Evidence step, or the report would silently drop it.
   for (const s of SAMPLES) {
@@ -92,4 +93,30 @@ test('report sections: confidence, IOC reasons, ATT&CK, actions', () => {
     const sources = new Set(a.analysis.map((st) => st.source));
     assert.ok(a.redFlags.every((f) => sources.has(f.source)), s.label);
   }
+});
+
+test('plain status: legit, unsure and scam', () => {
+  const mail = (auth, extra = [], body = 'Up to 50% off', from = 'news@shop.example') => run([
+    `From: Shop <${from}>`, 'To: sam@example.com', 'Subject: Winter sale', ...auth.map((x) => `Authentication-Results: mx; ${x}`), ...extra, '', body].join('\n')).assessment;
+  const pass = ['dkim=pass header.d=shop.example; spf=pass smtp.mailfrom=b.sendgrid.net; dmarc=pass'];
+  for (const s of SAMPLES) assert.equal(run(s.raw).assessment.status, 'scam', s.label);
+  // Ordinary newsletter: sent through a mail service, bulk, hidden preview text.
+  const news = mail(pass, ['Precedence: bulk', 'Content-Type: text/html'], '<div style="display:none">Hi</div>Sale');
+  assert.equal(news.status, 'legit');
+  assert.equal(news.percentText, `${100 - news.scamPercent}% likely legit`);
+  // Never "legit" without a verified sender, and a sender-written lower header does not verify.
+  assert.equal(mail([]).status, 'unsure');
+  assert.equal(mail(['spf=pass smtp.mailfrom=x.example', pass[0]]).status, 'unsure');
+  assert.equal(mail(['dkim=pass header.d=evil.com.sg'], [], 'hi', 'a@bank.com.sg').status, 'unsure');
+  // Verified, but carries a file that can run code.
+  assert.equal(mail(pass, ['Content-Type: application/octet-stream; name="invoice.exe"', 'Content-Disposition: attachment']).status, 'unsure');
+  // A free account passes every check but proves nothing about who is writing.
+  const job = mail(['dkim=pass header.i=@gmail.com; dmarc=pass'], [], 'Please send your CV. Salary 5,000 per month.', 'x@gmail.com');
+  assert.equal(job.status, 'unsure');
+  assert.ok(job.reasons.some((x) => /offers a job/.test(x)));
+  // Same words from a verified company, and everyday account mail, are not scams.
+  assert.equal(mail(pass, [], 'Send your CV. Salary 5,000 per month.').status, 'legit');
+  assert.notEqual(mail(pass, [], 'Click here to confirm your email, then sign in to your account.').status, 'scam');
+  // Unmistakable advance-fee wording is a scam even with a verified sender.
+  assert.equal(mail(pass, [], 'SBLC funding, non-recourse agreement: no repayment necessary!').status, 'scam');
 });

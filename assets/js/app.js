@@ -56,7 +56,8 @@ async function runAnalysis(raw) {
 
 function render() {
   if (!current) return;
-  const opts = { redact: els.redact.checked, recipient };
+  const tech = els.report.querySelector('.tech');
+  const opts = { redact: els.redact.checked, recipient, techOpen: !!tech && tech.open };
   els.report.innerHTML = renderReport(current, opts);
   els.empty.hidden = true;
   els.results.hidden = false;
@@ -114,6 +115,9 @@ els.redact.addEventListener('change', render);
 els.exJson.addEventListener('click', () => current && exportJson(current, { redact: els.redact.checked, recipient }));
 els.exMd.addEventListener('click', () => current && exportMarkdown(current, { redact: els.redact.checked, recipient }));
 els.exPdf.addEventListener('click', () => exportPdf());
+
+// Collapsed <details> content does not print, so open it for paper / PDF.
+window.addEventListener('beforeprint', () => { const t = els.report.querySelector('.tech'); if (t) t.open = true; });
 
 // Ctrl/Cmd+Enter to analyze.
 els.textarea.addEventListener('keydown', (e) => {
