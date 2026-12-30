@@ -105,7 +105,7 @@ export function buildActions(f) {
   }
   I.push('Keep a copy of the original email (with full headers) if you report it.');
 
-  O.push('Block the IOCs: sender address and domain at the email gateway, URLs and domains at the web proxy / DNS filter, and IPs at the firewall.');
+  O.push('Block the IOCs: sender address and domain at the email gateway, URLs and domains at the web proxy / DNS filter, and IPs at the firewall. Never block a whole shared service, such as Gmail or Google Cloud Storage.');
   O.push('Search all mailboxes for the same sender, subject and URLs, remove (purge) every copy, and list who received, opened or replied.');
   if (content.urls.length) O.push('Check proxy and DNS logs for anyone who visited the URLs. For users who entered credentials: reset passwords, revoke sessions and tokens, and review their MFA methods.');
   if (content.urls.length || category === 'BEC') O.push('Check affected mailboxes for attacker-made inbox rules, mail forwarding (ATT&CK T1114.003) and unexpected OAuth app consents.');

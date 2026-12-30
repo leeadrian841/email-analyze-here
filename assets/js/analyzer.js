@@ -599,9 +599,11 @@ export function analyze(p) {
   const iocs = [...content.iocs];
   const from = headerRes.from;
   if (from.email) iocs.push({ type: 'Email', value: from.email, reason: 'Sender address in the From header (may be spoofed).' });
-  if (from.domain) iocs.push({ type: 'Domain', value: from.domain, reason: 'Sender domain from the From header.' });
+  // Blocking a public mail provider, or its servers when it really sent this, would cut off innocent people.
+  const sharedProvider = FREEMAIL_DOMAINS.includes(from.domain) || PERSONAL_ISP_DOMAINS.includes(from.domain);
+  if (from.domain && !sharedProvider) iocs.push({ type: 'Domain', value: from.domain, reason: 'Sender domain from the From header.' });
   if (headerRes.replyTo.email) iocs.push({ type: 'Email', value: headerRes.replyTo.email, reason: 'Reply-To address: where replies would actually go.' });
-  const recvIps = uniq(p.getAll('received').join(' ').match(RE.ipv4) || []);
+  const recvIps = sharedProvider && verified ? [] : uniq(p.getAll('received').join(' ').match(RE.ipv4) || []);
   recvIps.slice(0, 10).forEach((ip) => iocs.push({ type: 'IP', value: ip, reason: 'Server IP from the Received chain (mail relay path).' }));
   const xoip = (p.get('x-originating-ip') || '').replace(/[\[\]]/g, '').trim();
   if (xoip) iocs.push({ type: 'IP', value: xoip, reason: 'X-Originating-IP: the client that composed the message.' });

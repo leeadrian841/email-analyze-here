@@ -147,3 +147,12 @@ test('dates, long numbers and HTML comments are not evidence', () => {
   parseEmail(`Content-Type: text/html\n\n${'<!--'.repeat(100000)}`);
   assert.ok(performance.now() - start < 1000);
 });
+
+test('public mail providers are not listed for blocking', () => {
+  const iocs = (from, ar) => run([`From: ${from}`, 'Received: from relay.example (relay.example. [203.0.113.9]) by mx.example.com', `Authentication-Results: mx; ${ar}`, '', 'Hi'].join('\n'))
+    .iocs.map((i) => i.value);
+  assert.deepEqual(iocs('x@gmail.com', 'dmarc=pass'), ['x@gmail.com']);
+  // Forged Gmail sender: the server is not Google's, so it stays.
+  assert.deepEqual(iocs('x@gmail.com', 'dmarc=fail'), ['x@gmail.com', '203.0.113.9']);
+  assert.deepEqual(iocs('x@scam.example', 'dmarc=pass'), ['x@scam.example', 'scam.example', '203.0.113.9']);
+});
