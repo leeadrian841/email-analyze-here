@@ -22,8 +22,14 @@ export function senderVerified(p, fromDomain) {
   });
 }
 
-export function relaxRoutine(flags) {
-  return flags.map((f) => (ROUTINE.test(f.flag)
+// Newsletters often take replies at the author's own domain. A free mailbox there is still a scam sign.
+const ownReplyDomain = (flag) => {
+  const m = flag.match(/^Reply-channel misdirection: Reply-To \([^)]*@([^)]+)\)/);
+  return !!m && !FREEMAIL_DOMAINS.includes(m[1].toLowerCase());
+};
+
+export function relaxRoutine(flags, isList) {
+  return flags.map((f) => (ROUTINE.test(f.flag) || (isList && ownReplyDomain(f.flag))
     ? { ...f, severity: 'Low', flag: `${f.flag} (common in legitimate bulk mail; the sender domain is verified)` } : f));
 }
 

@@ -81,7 +81,7 @@ export const ADVANCE_FEE_STRONG = [
 ];
 
 // Job-offer wording, only suspicious from a free or unverified sender.
-export const JOB_TERMS = /\b(cv|r[eé]sum[eé]|recruit(?:er|ment|ing)|vacancy|salary|per month|target roles|job offer|opportunit(?:y|ies))(?![\wé])/gi;
+export const JOB_TERMS = /\b(cv|r[eé]sum[eé]|recruit(?:er|ment|ing)|vacancy|salary|per month|target roles|job offer|career|talent|opportunit(?:y|ies))(?![\wé])/gi;
 
 // BEC probe phrases (single-line, payload-free).
 export const BEC_PROBE_PHRASES = [
@@ -139,13 +139,14 @@ export const CAMPAIGN_FINGERPRINTS = [
 export const RE = {
   url: /\b((?:https?:\/\/|www\.)[^\s"'<>()]+)/gi,
   email: /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g,
-  ipv4: /\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b/g,
+  // The lookarounds skip longer dotted or digit runs, such as dates in Google's queue ids.
+  ipv4: /(?<!\d\.)\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b(?!\.\d)/g,
   gcsBucket: /storage\.googleapis\.com\/([A-Za-z0-9._-]+)\//gi,
   btc: /\b(?:bc1[a-z0-9]{25,90}|[13][a-km-zA-HJ-NP-Z1-9]{25,34})\b/g,
   eth: /\b0x[a-fA-F0-9]{40}\b/g,
   ltc: /\b(?:ltc1[a-z0-9]{25,90}|[LM3][a-km-zA-HJ-NP-Z1-9]{26,33})\b/g,
   xmr: /\b[48][0-9AB][1-9A-HJ-NP-Za-km-z]{93}\b/g,
-  phone: /(?:\+?1[-.\s]?)?\(?([2-9]\d{2})\)?[-.\s]?\d{3}[-.\s]?\d{4}\b/g,
+  phone: /(?<!\d)(?:\+?1[-.\s]?)?\(?([2-9]\d{2})\)?[-.\s]?\d{3}[-.\s]?\d{4}\b/g,
   bayesianJunk: /\[\d+_\d+_[A-Za-z]+\]/g,
   // Invalid custom HTML tags (lowercase letters+digits, not a known tag) used for parser confusion.
   customTag: /<([a-z]{4,}[0-9][a-z0-9]*)\b[^<>]*>/gi,

@@ -104,6 +104,12 @@ test('plain status: legit, unsure and scam', () => {
   const news = mail(pass, ['Precedence: bulk', 'Content-Type: text/html'], '<div style="display:none">Hi</div>Sale');
   assert.equal(news.status, 'legit');
   assert.equal(news.percentText, `${100 - news.scamPercent}% likely legit`);
+  // Newsletter replies may go to the author's own domain, but not to a free mailbox or without a list header.
+  const list = 'List-Unsubscribe: <https://shop.example/u>';
+  const quoted = ['spf=pass smtp.mailfrom="b+sam=example.com@bh.shop.example"; dmarc=pass'];
+  assert.equal(mail(quoted, [list, 'Reply-To: hello@author.example']).status, 'legit');
+  assert.equal(mail(quoted, [list, 'Reply-To: hello@gmail.com']).status, 'unsure');
+  assert.equal(mail(quoted, ['Reply-To: hello@author.example']).status, 'unsure');
   // Never "legit" without a verified sender, and a sender-written lower header does not verify.
   assert.equal(mail([]).status, 'unsure');
   assert.equal(mail(['spf=pass smtp.mailfrom=x.example', pass[0]]).status, 'unsure');
@@ -114,9 +120,30 @@ test('plain status: legit, unsure and scam', () => {
   const job = mail(['dkim=pass header.i=@gmail.com; dmarc=pass'], [], 'Please send your CV. Salary 5,000 per month.', 'x@gmail.com');
   assert.equal(job.status, 'unsure');
   assert.ok(job.reasons.some((x) => /offers a job/.test(x)));
+  // Singular and plural are one clue, not two.
+  assert.ok(!mail(['dkim=pass header.i=@gmail.com; dmarc=pass'], [], 'An opportunity among opportunities.', 'x@gmail.com').reasons.some((x) => /offers a job/.test(x)));
   // Same words from a verified company, and everyday account mail, are not scams.
   assert.equal(mail(pass, [], 'Send your CV. Salary 5,000 per month.').status, 'legit');
   assert.notEqual(mail(pass, [], 'Click here to confirm your email, then sign in to your account.').status, 'scam');
   // Unmistakable advance-fee wording is a scam even with a verified sender.
   assert.equal(mail(pass, [], 'SBLC funding, non-recourse agreement: no repayment necessary!').status, 'scam');
+});
+
+test('numeric HTML codes are decoded', () => {
+  const text = (html) => parseEmail(`From: a@b.com\nContent-Type: text/html\n\n${html}`).combinedText;
+  assert.match(text('<p>I&#39;m &#98;it&#x63;oin &quot;x&quot;</p>'), /I'm bitcoin "x"/);
+  assert.match(text('<p>&#9999999; ok</p>'), /&#9999999; ok/);
+});
+
+test('dates, long numbers and HTML comments are not evidence', () => {
+  const a = run(['From: a@b.com', 'Received: from x.example (x.example. [203.0.113.9]) by mx.google.com with SMTPS id d2e1-8f24sor25.4.2026.12.21.18.31.28', 'Content-Type: text/html', '',
+    '<p>Ref 95724209154, call 212-555-0123</p><!-- filler@gmail.com 415-555-0100 --><!--> shown@shop.example -->'].join('\n'));
+  const values = (type) => a.iocs.filter((i) => i.type === type).map((i) => i.value);
+  assert.deepEqual(values('IP'), ['203.0.113.9']);
+  assert.deepEqual(values('Phone'), ['212-555-0123']);
+  assert.ok(!values('Email').includes('filler@gmail.com'));
+  assert.ok(values('Email').includes('shown@shop.example'));
+  const start = performance.now();
+  parseEmail(`Content-Type: text/html\n\n${'<!--'.repeat(100000)}`);
+  assert.ok(performance.now() - start < 1000);
 });

@@ -262,9 +262,18 @@ export function parseEmail(raw) {
   if (acc.html) {
     htmlText = acc.html
       .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+      // Comments are never shown. Like a browser: "<!-->" is already closed, an unclosed one hides the rest.
+      .replace(/<!--(?:-?>|[\s\S]*?(?:--!?>|$))/g, ' ')
       .replace(/<script[\s\S]*?<\/script>/gi, ' ')
       .replace(/<[^<>]+>/g, ' ') // [^<>] keeps this linear on "<<<<…" input
       .replace(/&nbsp;/gi, ' ')
+      // Numeric codes can spell out scam words to dodge the word checks. Out-of-range codes stay as they are.
+      .replace(/&#(?:x([0-9a-f]{1,6})|(\d{1,7}));?/gi, (m, hex, dec) => {
+        const n = hex ? parseInt(hex, 16) : Number(dec);
+        return n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : m;
+      })
+      .replace(/&quot;/gi, '"')
+      .replace(/&apos;/gi, "'")
       .replace(/&amp;/gi, '&')
       .replace(/&lt;/gi, '<')
       .replace(/&gt;/gi, '>')

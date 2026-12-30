@@ -86,7 +86,7 @@ function analyzeAuth(p) {
   result.dkim = grab(/dkim=(\w+)/i);
   result.dmarc = grab(/dmarc=(\w+)/i);
   const domPart = (v) => (v.includes('@') ? v.split('@').pop() : v).replace(/^@/, '');
-  const mf = authResults.match(/smtp\.mailfrom=([^\s;]+)/i);
+  const mf = authResults.match(/smtp\.mailfrom="?([^\s;"]+)/i);
   if (mf) result.spfDomain = domPart(mf[1].toLowerCase());
   const hd = authResults.match(/header\.(?:d|i)=([^\s;]+)/i);
   if (hd) result.dkimDomain = domPart(hd[1].toLowerCase());
@@ -554,8 +554,8 @@ export function analyze(p) {
   const seen = new Set();
   redFlags = redFlags.filter((f) => (seen.has(f.flag) ? false : seen.add(f.flag)));
   const verified = senderVerified(p, headerRes.from.domain);
-  if (verified) redFlags = relaxRoutine(redFlags);
-  const jobWords = uniq((`${p.get('subject') || ''} ${p.combinedText}`.match(JOB_TERMS) || []).map((w) => w.toLowerCase()));
+  if (verified) redFlags = relaxRoutine(redFlags, !!p.get('list-unsubscribe'));
+  const jobWords = uniq((`${p.get('subject') || ''} ${p.combinedText}`.match(JOB_TERMS) || []).map((w) => w.toLowerCase().replace(/ies$/, 'y')));
   if (jobWords.length >= 2 && (!verified || FREEMAIL_DOMAINS.includes(headerRes.from.domain))) {
     redFlags.push({ flag: `Job offer from a free or unverified account (${jobWords.slice(0, 4).join(', ')})`, severity: 'High', source: 'content' });
   }
