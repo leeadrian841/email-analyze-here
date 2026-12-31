@@ -10,6 +10,17 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    # Wait a week before proposing a new release, so a bad or hijacked one can be caught first.
+    # GitHub does not apply this to security updates; those open as soon as an alert is raised.
+    cooldown:
+      default-days: 7
+    # One PR for routine updates and one for security fixes.
+    groups:
+      actions:
+        patterns: ["*"]
+      actions-security:
+        applies-to: security-updates
+        patterns: ["*"]
     open-pull-requests-limit: 5
     commit-message:
       prefix: "ci"
