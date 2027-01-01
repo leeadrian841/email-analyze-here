@@ -31,7 +31,7 @@ enrichment (those need a server or API keys).
   misdirection, self-addressed spoofing, real-person impersonation, and more.
 - **Campaign correlation** — flags overlap with known reference campaigns.
 - **Severity rubric** — Critical / High / Medium / Low, auto-computed, with elevation.
-- **Plain answer first** — "Likely legit", "Not sure" or "Likely a scam" with a percentage, short
+- **Plain answer first** — "Likely Email", "Not sure" or "Likely Scam" with a percentage, short
   reasons and what to do, in everyday language. The technical report is one click below. The
   percentage is a rule-based estimate, not a measured probability. An email is only called legit
   when the receiving server verified the sender's domain, and never for free accounts such as Gmail.
