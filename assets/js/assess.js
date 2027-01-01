@@ -72,7 +72,7 @@ export function assess(f) {
 
   const status = pct >= 70 ? 'scam' : pct < 30 ? 'legit' : 'unsure';
   const label = { scam: 'Likely Scam', unsure: 'Not sure, be careful', legit: 'Likely Email' }[status];
-  const percentText = { scam: `${pct}% likely a scam`, unsure: `${pct}% chance it is a scam`, legit: `${100 - pct}% likely legit` }[status];
+  const percentText = { scam: `${pct}% likely a scam`, unsure: `${pct}% chance it is a scam`, legit: `${100 - pct}% likely email` }[status];
   const certainty = status === 'legit' ? 100 - pct : pct;
   const confidence = status === 'unsure' ? 'Low' : certainty >= 85 ? 'High' : 'Medium';
 

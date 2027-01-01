@@ -103,7 +103,7 @@ test('plain status: legit, unsure and scam', () => {
   // Ordinary newsletter: sent through a mail service, bulk, hidden preview text.
   const news = mail(pass, ['Precedence: bulk', 'Content-Type: text/html'], '<div style="display:none">Hi</div>Sale');
   assert.equal(news.status, 'legit');
-  assert.equal(news.percentText, `${100 - news.scamPercent}% likely legit`);
+  assert.equal(news.percentText, `${100 - news.scamPercent}% likely email`);
   // Newsletter replies may go to the author's own domain, but not to a free mailbox or without a list header.
   const list = 'List-Unsubscribe: <https://shop.example/u>';
   const quoted = ['spf=pass smtp.mailfrom="b+sam=example.com@bh.shop.example"; dmarc=pass'];
